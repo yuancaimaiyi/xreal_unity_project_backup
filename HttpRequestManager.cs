@@ -175,7 +175,9 @@ public class HttpRequestManager : MonoBehaviour
             deviceOrientation = 4,
             gnss = requestInfo.gnss,
             compass = requestInfo.compass,
-            trackingState = requestInfo.trackingState
+            trackingState = requestInfo.trackingState,
+            // VPS 定位模式 (normal/super)；LocalizeMediator 根据冷/热启动 + m_UseSuper 覆盖
+            mode = string.IsNullOrEmpty(requestInfo.mode) ? "normal" : requestInfo.mode
         };
 
         string jsonData = JsonMapper.ToJson(requestData);
@@ -240,7 +242,9 @@ public class HttpRequestManager : MonoBehaviour
             deviceOrientation = 4,
             gnss = requestInfo.gnss,
             compass = requestInfo.compass,
-            trackingState = requestInfo.trackingState
+            trackingState = requestInfo.trackingState,
+            // VPS 定位模式 (normal/super)；LocalizeMediator 根据冷/热启动 + m_UseSuper 覆盖
+            mode = string.IsNullOrEmpty(requestInfo.mode) ? "normal" : requestInfo.mode
         };
 
         string jsonData = JsonMapper.ToJson(requestData);

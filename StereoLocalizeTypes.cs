@@ -45,6 +45,8 @@ namespace VPSLocalize
         public GnssData gnss;
         public CompassData compass;
         public int trackingState;
+        // VPS 定位模式: "normal" | "super"; 冷启动恒走 super
+        public string mode = "normal";
 
         public override string ToString()
         {

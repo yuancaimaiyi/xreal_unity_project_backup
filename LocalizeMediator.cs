@@ -55,6 +55,17 @@ namespace AppLogic
         // 🔴 双目 stereo gravity VPS 开关。false=原单目路径（m_TargetEye 生效）；true=走双目路径
         [SerializeField] private bool m_UseStereo = false;
 
+        // 🔴 VPS super (FlexGlue 高精度) 模式强制开关。
+        // 冷启动默认走 super —— Posidon 对首帧无反向校验, 初始定位精度至关重要.
+        // 热启动默认 normal (低延迟); 勾上 m_UseSuper 后热启动也强制 super.
+        // 运行时切换: AppFacade.GetInstance().dispatchEvent("switch_super_mode", "1"/"0")
+        [SerializeField] private bool m_UseSuper = false;
+
+        // 🔴 冷启动降级逃生口。默认 false (冷启动走 super), 勾上后冷启动改走 normal.
+        // 使用场景: super 服务端吞吐被打爆 / 弱网想抢速度 / 调试; 生产默认不要动.
+        // 运行时切换: AppFacade.GetInstance().dispatchEvent("switch_force_normal_on_cold_start", "1"/"0")
+        [SerializeField] private bool m_ForceNormalOnColdStart = false;
+
         private Matrix4x4 m_VpsToUnityMatrix = Matrix4x4.identity;
         private bool m_IsLocalized = false;
         private Pose m_RequestVioPoseSnapshot;
@@ -158,6 +169,8 @@ namespace AppLogic
             addModuleEvent(ModuleEventType.SEND_VPS_REQUEST, HandleSendVPSRequest);
             addModuleEvent(ModuleEventType.SEND_STEREO_VPS_REQUEST, HandleSendStereoVPSRequest);
             addModuleEvent(ModuleEventType.SWITCH_STEREO_MODE, HandleSwitchStereoMode);
+            addModuleEvent(ModuleEventType.SWITCH_SUPER_MODE, HandleSwitchSuperMode);
+            addModuleEvent(ModuleEventType.SWITCH_FORCE_NORMAL_ON_COLD_START, HandleSwitchForceNormalOnColdStart);
             addModuleEvent(ModuleEventType.SET_QRCODE_VPS_MODE, HandleSetQRCodeVPSMode);
             addModuleEvent(ModuleEventType.SEND_QRCODE_VPS_REQUEST, HandleSendQRCodeVPSRequest);
             addModuleEvent(ModuleEventType.GET_VPS_RESPONSE, HandleGetVPSResponse);
@@ -456,7 +469,9 @@ namespace AppLogic
                 deviceOrientation = candidate.deviceOrientation,
                 gnss = candidate.gnss,
                 compass = candidate.compass,
-                trackingState = m_IsLocalized ? 1 : 0
+                trackingState = m_IsLocalized ? 1 : 0,
+                // 冷启动恒走 super (Posidon 对首帧无反向校验, 初始精度至关重要); 热启动按 m_UseSuper
+                mode = ResolveVpsMode()
             };
 
             AppFacade.GetInstance().dispatchEvent(ModuleEventType.SEND_STEREO_VPS_REQUEST,
@@ -528,7 +543,9 @@ namespace AppLogic
                 deviceOrientation = candidate.deviceOrientation,
                 gnss = candidate.gnss,
                 compass = candidate.compass,
-                trackingState = m_IsLocalized ? 1 : 0
+                trackingState = m_IsLocalized ? 1 : 0,
+                // 冷启动恒走 super (Posidon 对首帧无反向校验, 初始精度至关重要); 热启动按 m_UseSuper
+                mode = ResolveVpsMode()
             };
 
             AppFacade.GetInstance().dispatchEvent(ModuleEventType.SEND_VPS_REQUEST, new VPSRequestEvent { requestInfo = info, image = img });
@@ -540,7 +557,8 @@ namespace AppLogic
             if (data == null || data.causeValue != 0) return;
             string reqMode = m_UseStereo ? "Stereo" : "Mono";
             string priorMode = m_LastRequestWas6DoF ? "6DoF无prior" : "4DoF有prior";
-            Debug.Log($"[VPS返回] 得分={data.score}，模式={reqMode}/{priorMode}");
+            string matcherMode = ResolveVpsMode();
+            Debug.Log($"[VPS返回] 得分={data.score}，模式={reqMode}/{priorMode}/{matcherMode}");
             // 2026-11-04 起服务端四通路 (gravity-single/gravity-stereo/standard-single/generalized-stereo)
             // 都走 4 因子 confidence (score_cov × score_inlier × score_rmse × score_geometry)^(1/4),
             // 不管有无 prior、单/双目, score 都有意义 — 6DoF 无 prior 不再跳过过滤.
@@ -777,6 +795,43 @@ namespace AppLogic
                 Debug.Log($"[LocalizeMediator] stereo 模式切换: {m_UseStereo}");
                 if (m_UseStereo && m_IsGrayCameraReady) RefreshStereoCalibration();
             }
+        }
+
+        // 运行时切换 super: AppFacade.GetInstance().dispatchEvent("switch_super_mode", "1"/"0")
+        // 只影响热启动; 冷启动走 super/normal 由 m_ForceNormalOnColdStart 决定
+        private void HandleSwitchSuperMode(EventObject ev)
+        {
+            string s = ev.param as string;
+            bool on = (s == "1" || s == "true" || s == "on");
+            if (m_UseSuper != on)
+            {
+                m_UseSuper = on;
+                Debug.Log($"[LocalizeMediator] super 模式强制开关 (热启动): {m_UseSuper}");
+            }
+        }
+
+        // 运行时切换冷启动降级: AppFacade.GetInstance().dispatchEvent("switch_force_normal_on_cold_start", "1"/"0")
+        // 默认 false, 保持冷启动走 super; 打开后冷启动改走 normal (服务端吞吐爆了 / 弱网逃生口)
+        private void HandleSwitchForceNormalOnColdStart(EventObject ev)
+        {
+            string s = ev.param as string;
+            bool on = (s == "1" || s == "true" || s == "on");
+            if (m_ForceNormalOnColdStart != on)
+            {
+                m_ForceNormalOnColdStart = on;
+                Debug.LogWarning($"[LocalizeMediator] 冷启动降级开关: {m_ForceNormalOnColdStart} " +
+                                 (on ? "(冷启动改走 normal, 首帧精度可能下降, 注意!)" : "(恢复冷启动 super)"));
+            }
+        }
+
+        // 决定本次请求走 "normal" 还是 "super":
+        //   冷启动 (!m_IsLocalized) → m_ForceNormalOnColdStart ? "normal" : "super"
+        //     (默认 super —— Posidon 对首帧无反向校验, 初始精度至关重要)
+        //   热启动                  → m_UseSuper ? "super" : "normal"
+        private string ResolveVpsMode()
+        {
+            if (!m_IsLocalized) return m_ForceNormalOnColdStart ? "normal" : "super";
+            return m_UseSuper ? "super" : "normal";
         }
 
         private void HandleSetLocalizeState(EventObject ev) => CanLocate = !CanLocate;

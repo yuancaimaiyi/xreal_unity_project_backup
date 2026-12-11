@@ -81,6 +81,10 @@ namespace AppLogic
         // 双目 stereo gravity VPS 分发事件
         public const string SEND_STEREO_VPS_REQUEST = "send_stereo_vps_request";
         public const string SWITCH_STEREO_MODE = "switch_stereo_mode";
+        // VPS super (高精度, FlexGlue) 模式开关; 只影响热启动 (冷启动默认 super)
+        public const string SWITCH_SUPER_MODE = "switch_super_mode";
+        // 冷启动降级开关; 默认 false, 打开后冷启动改走 normal (super 吞吐爆了 / 弱网逃生口)
+        public const string SWITCH_FORCE_NORMAL_ON_COLD_START = "switch_force_normal_on_cold_start";
         public const string CLEAR_ALL_MODEL = "clear_all_model";
         public const string GET_POSITION_IN_UNITY = "get_position_in_unity";
         public const string GET_POSITION_IN_UNITY_CALL_BACK = "get_position_in_unity_call_back";
